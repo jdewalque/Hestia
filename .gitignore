@@ -9,3 +9,12 @@ build/
 
 # Sauvegardes automatiques de KiCad
 .history/
+
+# Extraits de texte glissés depuis le Finder
+*.textClipping
+
+# Réglages de VS Code (chemins propres à chaque ordinateur)
+.vscode/
+
+# Python
+__pycache__/
