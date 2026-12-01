@@ -15,6 +15,9 @@
 #define CFG_NAME_LEN	 64
 #define CFG_MESSAGE_LEN	 400
 #define CFG_PHONE_LEN	 21
+/* Clé du cercle de proches : 16 à 32 caractères [A-Za-z0-9_-]. */
+#define CFG_KEY_LEN	 33
+#define CFG_KEY_MIN	 16
 
 struct hestia_contact {
 	char name[CFG_NAME_LEN];
@@ -26,6 +29,13 @@ struct hestia_config {
 	char message[CFG_MESSAGE_LEN];
 	uint8_t contact_count;
 	struct hestia_contact contacts[CFG_MAX_CONTACTS];
+	/* Clé secrète choisie par l'application. Elle part avec chaque alerte et
+	 * permet au serveur de prévenir, par notification, les proches qui ont
+	 * l'application. Vide si l'application ne l'a pas encore envoyée.
+	 * Toujours en dernier : les réglages enregistrés par un firmware plus
+	 * ancien sont identiques, sans ce champ (voir config.c).
+	 */
+	char key[CFG_KEY_LEN];
 };
 
 /* Charge les réglages enregistrés. À appeler une fois au démarrage. */

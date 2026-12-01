@@ -5,3 +5,14 @@ compatibility_date = "2025-09-01"
 # Conserve les journaux dans le tableau de bord Cloudflare.
 [observability]
 enabled = true
+
+# Base de données des proches qui ont l'application (cercles, appareils,
+# invitations, alertes des 30 derniers jours). Pour l'activer : créer la base
+# avec « npx wrangler d1 create hestia », retirer les # ci-dessous et remplacer
+# database_id par l'identifiant affiché. Voir README, « Notifications aux
+# proches ». Sans elle, le serveur envoie seulement les SMS et ntfy.
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "hestia"
+# database_id = "<identifiant affiché par wrangler d1 create>"
+# migrations_dir = "migrations"

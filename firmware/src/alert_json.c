@@ -50,6 +50,11 @@ cJSON *alert_json_build(enum alert_kind kind, const struct hestia_config *cfg,
 		cJSON_AddItemToArray(contacts, phone);
 	}
 
+	/* Le serveur retrouve grâce à elle les proches à prévenir par notification. */
+	if (cfg->key[0] != '\0' && cJSON_AddStringToObject(data, "key", cfg->key) == NULL) {
+		goto fail;
+	}
+
 	if (position != NULL) {
 		cJSON *pos = cJSON_AddObjectToObject(data, "position");
 

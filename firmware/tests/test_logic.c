@@ -69,7 +69,35 @@ static void test_config_rejects(void)
 		     "{\"phone\":\"+32470123456\"},{\"phone\":\"+32470123456\"},"
 		     "{\"phone\":\"+32470123456\"},{\"phone\":\"+32470123456\"}]}", &cfg) != 0);
 	/* Réglages vides : acceptés (bijou remis à zéro). */
-	assert(parse("{}", &cfg) == 0 && cfg.contact_count == 0);
+	assert(parse("{}", &cfg) == 0 && cfg.contact_count == 0 && cfg.key[0] == '\0');
+}
+
+static void test_config_key(void)
+{
+	/* Clé de 22 caractères, comme celles que tire l'application. */
+	const char *json = "{\"name\":\"Marie\",\"message\":\"Aidez-moi\",\"contacts\":[],"
+			   "\"key\":\"Ab3_-xYz0123456789KLMN\"}";
+	struct hestia_config cfg;
+	cJSON *back;
+	char *text;
+
+	assert(parse(json, &cfg) == 0);
+	check_str("clé", cfg.key, "Ab3_-xYz0123456789KLMN");
+	back = config_to_json(&cfg);
+	text = cJSON_PrintUnformatted(back);
+	check_str("aller-retour avec clé", text, json);
+	cJSON_free(text);
+	cJSON_Delete(back);
+
+	/* Clé vide : acceptée, le bijou n'a simplement pas de cercle. */
+	assert(parse("{\"key\":\"\"}", &cfg) == 0 && cfg.key[0] == '\0');
+	/* 32 caractères au plus, 16 au moins, sans caractère spécial. */
+	assert(parse("{\"key\":\"0123456789abcdef0123456789abcdef\"}", &cfg) == 0);
+	assert(parse("{\"key\":\"0123456789abcdef0123456789abcdefX\"}", &cfg) != 0);
+	assert(parse("{\"key\":\"0123456789abcde\"}", &cfg) != 0);
+	assert(parse("{\"key\":\"0123456789abcdef/\"}", &cfg) != 0);
+	assert(parse("{\"key\":\"0123456789abcdé01\"}", &cfg) != 0);
+	assert(parse("{\"key\":12}", &cfg) != 0);
 }
 
 static void test_utf8_truncation(void)
@@ -204,12 +232,22 @@ static void test_cloud_message(void)
 		    "\"message\":\"Marie a besoin d'aide.\","
 		    "\"contacts\":[\"+32470123456\",\"+33612345678\"]}}");
 
+	/* Avec une clé de cercle : elle suit les contacts. */
+	strcpy(cfg.key, "Ab3_-xYz0123456789KLMN");
+	check_cloud("avec clé", alert_json_build(ALERT_KIND_TEST, &cfg, NULL, -1, 0),
+		    "{\"appId\":\"HESTIA_ALERT\",\"messageType\":\"DATA\","
+		    "\"data\":{\"type\":\"test\",\"name\":\"Marie\","
+		    "\"message\":\"Marie a besoin d'aide.\","
+		    "\"contacts\":[\"+32470123456\",\"+33612345678\"],"
+		    "\"key\":\"Ab3_-xYz0123456789KLMN\"}}");
+
 	/* Le message le plus gros possible doit tenir dans un seul paquet CoAP
 	 * (CONFIG_COAP_CLIENT_BLOCK_SIZE=1024).
 	 */
 	memset(&longest, 0, sizeof(longest));
 	memset(longest.name, 'n', sizeof(longest.name) - 1);
 	memset(longest.message, 'm', sizeof(longest.message) - 1);
+	memset(longest.key, 'k', sizeof(longest.key) - 1);
 	longest.contact_count = CFG_MAX_CONTACTS;
 	for (int i = 0; i < CFG_MAX_CONTACTS; i++) {
 		strcpy(longest.contacts[i].phone, "+123456789012345");
@@ -227,6 +265,7 @@ int main(void)
 	test_cloud_message();
 	test_config_roundtrip();
 	test_config_rejects();
+	test_config_key();
 	test_utf8_truncation();
 	test_latin9();
 	test_sms();

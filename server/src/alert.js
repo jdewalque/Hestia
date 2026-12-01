@@ -1,11 +1,14 @@
-// Lecture des alertes Hestia reçues de nRF Cloud et rédaction des SMS.
+// Lecture des alertes Hestia reçues de nRF Cloud, rédaction des SMS et des
+// notifications.
 // Le format du message est décrit dans firmware/README.md ; le texte des SMS
 // reprend celui que le bijou rédige lui-même (firmware/src/text.c).
 
 export const APP_ID = 'HESTIA_ALERT';
 export const MAX_CONTACTS = 5;
 
-const PHONE = /^\+\d{8,15}$/;
+export const PHONE = /^\+\d{8,15}$/;
+// Clé du cercle de proches, choisie par l'application (firmware/src/config.h).
+export const CIRCLE_KEY = /^[A-Za-z0-9_-]{16,32}$/;
 
 /**
  * nRF Cloud livre le champ « data » tel quel (objet), ou sous forme de texte
@@ -58,8 +61,14 @@ export function parseAlert(rawData) {
     test: data.type === 'test',
     name: text(data.name, 64),
     message: text(data.message, 400),
+    battery:
+      Number.isInteger(data.battery) && data.battery >= 0 && data.battery <= 100
+        ? data.battery
+        : null,
     contacts,
     position,
+    // Absente si le bijou n'a pas de cercle : seuls les SMS partent alors.
+    key: typeof data.key === 'string' && CIRCLE_KEY.test(data.key) ? data.key : null,
   };
 }
 
@@ -73,7 +82,14 @@ export function extractAlerts(body) {
     const message = item?.message;
     if (!message || message.appId !== APP_ID) continue;
     const alert = parseAlert(message.data);
-    if (alert) alerts.push({ ...alert, deviceId: String(item.deviceId ?? '') });
+    if (alert) {
+      alerts.push({
+        ...alert,
+        deviceId: String(item.deviceId ?? ''),
+        // Permet de reconnaître une alerte relivrée par nRF Cloud.
+        messageId: item.messageId ? String(item.messageId) : null,
+      });
+    }
   }
   return alerts;
 }
@@ -103,10 +119,33 @@ function positionLine(position) {
   return `${label} (à environ ${margin} près) : ${link}`;
 }
 
+const TEST_PREFIX = "[TEST - pas d'urgence] ";
+
+function wearer(alert) {
+  return alert.name || 'Le porteur du bijou';
+}
+
+function alertMessage(alert) {
+  return alert.message || `${wearer(alert)} a appuyé sur son bouton d'urgence et a besoin d'aide.`;
+}
+
 export function composeSms(alert) {
-  const prefix = alert.test ? "[TEST - pas d'urgence] " : '';
-  const who = alert.name || 'Le porteur du bijou';
-  const message =
-    alert.message || `${who} a appuyé sur son bouton d'urgence et a besoin d'aide.`;
-  return `${prefix}${message}\n${positionLine(alert.position)}`;
+  const prefix = alert.test ? TEST_PREFIX : '';
+  return `${prefix}${alertMessage(alert)}\n${positionLine(alert.position)}`;
+}
+
+/**
+ * Titre et texte de la notification envoyée aux proches qui ont
+ * l'application. Pas de lien dans le texte : toucher la notification ouvre
+ * l'application, qui montre la carte.
+ */
+export function composePush(alert) {
+  const title = alert.test ? `Alerte de test : ${wearer(alert)}` : `${wearer(alert)} a besoin d'aide`;
+  let where = 'Position inconnue pour le moment.';
+  if (alert.position?.age) {
+    where = `Touchez pour voir sa dernière position connue (il y a ${formatAge(alert.position.age)}).`;
+  } else if (alert.position) {
+    where = 'Touchez pour voir sa position.';
+  }
+  return { title, body: `${alert.test ? TEST_PREFIX : ''}${alertMessage(alert)}\n${where}` };
 }

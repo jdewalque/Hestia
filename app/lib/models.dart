@@ -1,6 +1,9 @@
 /// Données échangées entre l'application et le bijou.
 library;
 
+import 'dart:convert';
+import 'dart:math';
+
 const int maxContacts = 5;
 const int maxMessageLength = 120;
 
@@ -26,12 +29,20 @@ class JewelConfig {
     this.wearerName = '',
     this.message = '',
     this.contacts = const [],
+    this.circleKey = '',
   });
 
   final String wearerName;
   final String message;
   final List<EmergencyContact> contacts;
 
+  /// Clé secrète du cercle de proches, tirée par l'application et envoyée au
+  /// bijou, qui la joint à chaque alerte. Le serveur s'en sert pour prévenir
+  /// par notification les proches qui ont l'application. Vide tant que rien
+  /// n'a été réglé.
+  final String circleKey;
+
+  /// La clé ne compte pas : seule, elle ne dit rien du porteur.
   bool get isEmpty => wearerName.isEmpty && message.isEmpty && contacts.isEmpty;
 
   /// Le bijou ne peut alerter personne tant qu'il manque un nom ou un contact.
@@ -41,16 +52,19 @@ class JewelConfig {
     String? wearerName,
     String? message,
     List<EmergencyContact>? contacts,
+    String? circleKey,
   }) => JewelConfig(
     wearerName: wearerName ?? this.wearerName,
     message: message ?? this.message,
     contacts: contacts ?? this.contacts,
+    circleKey: circleKey ?? this.circleKey,
   );
 
   Map<String, dynamic> toJson() => {
     'name': wearerName,
     'message': message,
     'contacts': [for (final c in contacts) c.toJson()],
+    if (circleKey.isNotEmpty) 'key': circleKey,
   };
 
   factory JewelConfig.fromJson(Map<String, dynamic> json) => JewelConfig(
@@ -60,7 +74,17 @@ class JewelConfig {
       for (final c in (json['contacts'] as List? ?? const []))
         EmergencyContact.fromJson(Map<String, dynamic>.from(c as Map)),
     ],
+    circleKey: (json['key'] ?? '') as String,
   );
+}
+
+/// Tire un secret de [bytes] octets, écrit en base64 « URL » sans « = » :
+/// 16 octets donnent 22 caractères parmi [A-Za-z0-9_-], le format qu'acceptent
+/// le bijou et le serveur.
+String randomSecret([int bytes = 16]) {
+  final random = Random.secure();
+  final data = List<int>.generate(bytes, (_) => random.nextInt(256));
+  return base64Url.encode(data).replaceAll('=', '');
 }
 
 enum LteState { connected, searching, off }

@@ -89,7 +89,8 @@ générique pour les autres.
   "message": "Marie Dupont a appuyé sur son bouton d'urgence et a besoin d'aide.",
   "contacts": [
     {"name": "Paul Martin", "phone": "+32470123456"}
-  ]
+  ],
+  "key": "Ab3_-xYz0123456789KLMN"
 }
 ```
 
@@ -98,6 +99,14 @@ générique pour les autres.
   à 15 chiffres. L'application convertit les numéros nationaux d'après le pays
   du téléphone (FR, BE, CH, LU) ; le bijou refuse tout autre format, car le
   modem ne sait envoyer un SMS qu'à un numéro international.
+- `key` : clé secrète du cercle de proches, tirée par l'application au premier
+  réglage (16 octets au hasard, 22 caractères). Le bijou la joint à chaque
+  alerte, et le serveur s'en sert pour prévenir par notification les proches
+  qui ont l'application (`docs/notifications.md`). Vide ou absente : pas de
+  cercle. Sinon 16 à 32 caractères `[A-Za-z0-9_-]`, faute de quoi le bijou
+  répond `bad_config`. `get_config` la rend, pour qu'un téléphone neuf
+  retrouve le cercle : l'application garde toujours la clé déjà présente dans
+  le bijou.
 - `set_config` remplace tous les réglages. Le bijou les conserve en mémoire
   flash. Les textes trop longs sont tronqués.
 

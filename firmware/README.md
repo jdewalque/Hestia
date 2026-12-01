@@ -44,6 +44,7 @@ Un message d'appareil au format JSON, avec l'identifiant `HESTIA_ALERT` :
     "message": "Marie Dupont a appuyé sur son bouton d'urgence et a besoin d'aide.",
     "battery": 82,
     "contacts": ["+32470123456"],
+    "key": "Ab3_-xYz0123456789KLMN",
     "position": {"lat": 50.84673, "lon": 4.35247, "accuracy": 21}
   }
 }
@@ -58,9 +59,20 @@ Un message d'appareil au format JSON, avec l'identifiant `HESTIA_ALERT` :
   inconnus.
 - `contacts` : les numéros des contacts d'urgence, sans leurs noms. Le
   serveur d'alertes (`server/`) s'en sert pour envoyer les SMS.
+- `key` : la clé du cercle de proches, reçue de l'application. Le serveur
+  s'en sert pour prévenir par notification les proches qui ont
+  l'application (`docs/notifications.md`). Absente si l'application ne l'a
+  pas encore envoyée.
 
-nRF Cloud pousse ce message au serveur d'alertes, qui envoie les SMS : voir
-`server/README.md`.
+Le message le plus long possible fait environ 810 octets : il tient dans un
+seul paquet CoAP de 1024 octets (vérifié par `tests/`).
+
+Les réglages enregistrés par un firmware d'avant la clé du cercle sont relus
+tels quels après la mise à jour : la clé est simplement vide jusqu'au
+prochain envoi de l'application.
+
+nRF Cloud pousse ce message au serveur d'alertes, qui envoie les SMS et les
+notifications : voir `server/README.md`.
 
 ### Voyant
 

@@ -23,6 +23,27 @@ static bool phone_is_valid(const char *phone)
 	return digits >= 8 && digits <= 15;
 }
 
+/* Clé du cercle : vide (pas encore choisie) ou 16 à 32 caractères sûrs, qui
+ * passent tels quels dans le JSON et dans une adresse web.
+ */
+static bool key_is_valid(const char *key)
+{
+	size_t len = strlen(key);
+
+	if (len == 0) {
+		return true;
+	}
+	if (len < CFG_KEY_MIN || len >= CFG_KEY_LEN) {
+		return false;
+	}
+	for (; *key != '\0'; key++) {
+		if (!isalnum((unsigned char)*key) && *key != '-' && *key != '_') {
+			return false;
+		}
+	}
+	return true;
+}
+
 /* Copie le champ texte @p key ; une clé absente donne une chaîne vide. */
 static int copy_string(const cJSON *obj, const char *key, char *dst, size_t dst_len)
 {
@@ -43,6 +64,7 @@ int config_from_json(const cJSON *obj, struct hestia_config *out)
 {
 	const cJSON *contacts;
 	const cJSON *item;
+	const cJSON *key;
 
 	memset(out, 0, sizeof(*out));
 
@@ -50,6 +72,15 @@ int config_from_json(const cJSON *obj, struct hestia_config *out)
 	    copy_string(obj, "name", out->name, sizeof(out->name)) ||
 	    copy_string(obj, "message", out->message, sizeof(out->message))) {
 		return -EINVAL;
+	}
+
+	/* Une clé tronquée ne correspondrait plus à celle du serveur : refusée. */
+	key = cJSON_GetObjectItemCaseSensitive(obj, "key");
+	if (key != NULL) {
+		if (!cJSON_IsString(key) || !key_is_valid(key->valuestring)) {
+			return -EINVAL;
+		}
+		strcpy(out->key, key->valuestring);
 	}
 
 	contacts = cJSON_GetObjectItemCaseSensitive(obj, "contacts");
@@ -102,6 +133,10 @@ cJSON *config_to_json(const struct hestia_config *cfg)
 		    cJSON_AddStringToObject(item, "phone", cfg->contacts[i].phone) == NULL) {
 			goto fail;
 		}
+	}
+	/* Rendue à l'application : un téléphone neuf retrouve ainsi le cercle. */
+	if (cfg->key[0] != '\0' && cJSON_AddStringToObject(obj, "key", cfg->key) == NULL) {
+		goto fail;
 	}
 	return obj;
 

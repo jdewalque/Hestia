@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../app_state.dart';
+import '../cloud/cloud_models.dart';
 import '../models.dart';
 import '../theme.dart';
 import 'common.dart';
@@ -10,8 +12,50 @@ import 'common.dart';
 String? _countryOf(BuildContext context) =>
     View.of(context).platformDispatcher.locale.countryCode;
 
-class ContactsScreen extends StatelessWidget {
+class ContactsScreen extends StatefulWidget {
   const ContactsScreen({super.key});
+
+  @override
+  State<ContactsScreen> createState() => _ContactsScreenState();
+}
+
+class _ContactsScreenState extends State<ContactsScreen> {
+  bool _refreshed = false;
+
+  /// Numéro du contact dont l'invitation est en préparation.
+  String? _inviting;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_refreshed) return;
+    _refreshed = true;
+    // Un contact a peut-être rejoint depuis la dernière ouverture.
+    AppScope.of(context).refreshCircle();
+  }
+
+  Future<void> _invite(BuildContext context, EmergencyContact contact) async {
+    final state = AppScope.of(context);
+    setState(() => _inviting = contact.phone);
+    final Invitation invitation;
+    try {
+      invitation = await state.invite(contact);
+    } catch (e) {
+      if (context.mounted) await showMessage(context, describeError(e));
+      return;
+    } finally {
+      if (mounted) setState(() => _inviting = null);
+    }
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _InvitationDialog(
+        contact: contact,
+        invitation: invitation,
+        wearerName: state.config.wearerName,
+      ),
+    );
+  }
 
   Future<void> _add(BuildContext context, EmergencyContact contact) async {
     final state = AppScope.of(context);
@@ -137,8 +181,15 @@ class ContactsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final contacts = AppScope.of(context).config.contacts;
+    final state = AppScope.of(context);
+    final contacts = state.config.contacts;
     final full = contacts.length >= maxContacts;
+    final cloud = state.api != null;
+    const intro =
+        'Ces personnes recevront un message avec votre position quand vous appuierez sur le bouton du bijou.';
+    final appIntro = cloud
+        ? "\n\nInvitez-les sur l'application Hestia : elles recevront aussi une notification."
+        : '';
 
     return Scaffold(
       appBar: AppBar(title: const Text("Contacts d'urgence")),
@@ -160,8 +211,8 @@ class ContactsScreen extends StatelessWidget {
         children: [
           Text(
             contacts.isEmpty
-                ? "Ces personnes recevront un message avec votre position quand vous appuierez sur le bouton du bijou.\n\nAjoutez votre premier contact avec les boutons ci-dessous."
-                : 'Ces personnes recevront un message avec votre position quand vous appuierez sur le bouton du bijou.',
+                ? '$intro\n\nAjoutez votre premier contact avec les boutons ci-dessous.'
+                : '$intro$appIntro',
             style: text.bodyLarge,
           ),
           const SizedBox(height: 20),
@@ -169,29 +220,44 @@ class ContactsScreen extends StatelessWidget {
             Card(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 8, 16),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.person, size: 40, color: brand),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(contact.name, style: text.titleMedium),
-                          Text(
-                            formatPhone(contact.phone),
-                            style: text.bodyLarge,
+                    Row(
+                      children: [
+                        const Icon(Icons.person, size: 40, color: brand),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(contact.name, style: text.titleMedium),
+                              Text(
+                                formatPhone(contact.phone),
+                                style: text.bodyLarge,
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                        TextButton(
+                          onPressed: () => _remove(context, contact),
+                          style: TextButton.styleFrom(
+                            foregroundColor: alertRed,
+                          ),
+                          child: const Text('Retirer'),
+                        ),
+                      ],
                     ),
-                    TextButton(
-                      onPressed: () => _remove(context, contact),
-                      style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFFA3261E),
+                    if (cloud)
+                      _AppStatus(
+                        joined: state.members.any(
+                          (m) => m.phone == contact.phone,
+                        ),
+                        inviting: _inviting == contact.phone,
+                        onInvite: _inviting == null
+                            ? () => _invite(context, contact)
+                            : null,
                       ),
-                      child: const Text('Retirer'),
-                    ),
                   ],
                 ),
               ),
@@ -205,6 +271,125 @@ class ContactsScreen extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Sous un contact : reçoit-il les alertes sur l'application ?
+class _AppStatus extends StatelessWidget {
+  const _AppStatus({
+    required this.joined,
+    required this.inviting,
+    required this.onInvite,
+  });
+
+  final bool joined;
+  final bool inviting;
+  final VoidCallback? onInvite;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyMedium;
+    if (joined) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 10, right: 12),
+        child: Row(
+          children: [
+            const Icon(Icons.phone_iphone, size: 28, color: okGreen),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                "Reçoit aussi les alertes sur l'application",
+                style: style?.copyWith(
+                  color: okGreen,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: TextButton.icon(
+        onPressed: onInvite,
+        icon: const Icon(Icons.send_to_mobile, size: 28),
+        label: Text(inviting ? 'Préparation…' : "Inviter sur l'application"),
+      ),
+    );
+  }
+}
+
+/// Code d'invitation à transmettre au contact, à voix haute ou par message.
+class _InvitationDialog extends StatelessWidget {
+  const _InvitationDialog({
+    required this.contact,
+    required this.invitation,
+    required this.wearerName,
+  });
+
+  final EmergencyContact contact;
+  final Invitation invitation;
+  final String wearerName;
+
+  String get _shareText =>
+      'Bonjour ${contact.name}, pour être prévenu sur votre téléphone si '
+      "j'appuie sur le bouton de mon bijou Hestia : installez l'application "
+      "Hestia, choisissez « Je veux recevoir les alertes d'un proche », puis "
+      'entrez ce code : ${invitation.displayCode}. Il est valable 7 jours.'
+      '${wearerName.isEmpty ? '' : '\n$wearerName'}';
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return AlertDialog(
+      title: Text('Invitation pour ${contact.name}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            "${contact.name} doit installer l'application Hestia, choisir « Je veux recevoir les alertes d'un proche », puis entrer ce code :",
+          ),
+          const SizedBox(height: 16),
+          Center(
+            child: SelectableText(
+              invitation.displayCode,
+              style: const TextStyle(
+                fontSize: 36,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 4,
+                color: brand,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Valable 7 jours, pour un seul téléphone.',
+            style: text.bodyMedium,
+          ),
+        ],
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      actions: [
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FilledButton.icon(
+              onPressed: () =>
+                  SharePlus.instance.share(ShareParams(text: _shareText)),
+              icon: const Icon(Icons.share),
+              label: Text('Envoyer le code à ${contact.name}'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Fermer'),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

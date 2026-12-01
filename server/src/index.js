@@ -1,37 +1,24 @@
 // Serveur d'alertes Hestia (Cloudflare Worker).
 //
 // nRF Cloud lui pousse les messages du bijou (« Message Routing Service »).
-// Pour chaque alerte HESTIA_ALERT, il envoie un SMS à chaque contact (Twilio)
-// et, si un sujet ntfy est configuré, une notification sur les téléphones
-// abonnés à ce sujet.
+// Pour chaque alerte HESTIA_ALERT, il envoie :
+// - un SMS à chaque contact (Twilio) ;
+// - une notification à chaque proche qui a l'application et a rejoint le
+//   cercle du bijou (Firebase) ;
+// - si un sujet ntfy est configuré, une notification sur les téléphones
+//   abonnés à ce sujet.
+//
+// Sous /api/, il sert aussi l'application mobile (src/api.js).
 
 import { composeSms, extractAlerts } from './alert.js';
+import { handleApi } from './api.js';
+import { notifyCircle } from './circle.js';
 import { sendNotification } from './ntfy.js';
+import { hmacHex, sameSecret } from './secrets.js';
 import { sendSms } from './twilio.js';
 
 const TWILIO = ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM'];
 const TEAM_HEADER = 'x-nrfcloud-team-id';
-const encoder = new TextEncoder();
-
-async function sha256(value) {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
-}
-
-/** Compare deux secrets sans révéler, par le temps de réponse, où ils diffèrent. */
-async function sameSecret(a, b) {
-  const [x, y] = await Promise.all([sha256(a ?? ''), sha256(b ?? '')]);
-  let diff = 0;
-  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
-  return diff === 0;
-}
-
-async function hmacHex(secret, body) {
-  const key = await crypto.subtle.importKey(
-    'raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
-  );
-  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(body)));
-  return [...signature].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
 
 /** Masque un numéro dans les journaux : +32470123456 → +3247•••3456. */
 function mask(phone) {
@@ -39,6 +26,8 @@ function mask(phone) {
 }
 
 export async function handleRequest(request, env, fetchImpl = fetch) {
+  if (new URL(request.url).pathname.startsWith('/api/')) return handleApi(request, env);
+
   // nRF Cloud valide automatiquement la destination si chaque réponse lui
   // renvoie l'identifiant d'équipe qu'il a mis dans sa requête.
   const headers = { 'content-type': 'application/json; charset=utf-8' };
@@ -69,8 +58,9 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
   // Il faut le jeton de nRF Cloud et au moins une voie d'envoi complète.
   const useSms = TWILIO.every((name) => env[name]);
   const useNotification = Boolean(env.NTFY_TOPIC);
-  if (!env.NRFCLOUD_WEBHOOK_TOKEN || (!useSms && !useNotification)) {
-    console.error('Configuration incomplète : jeton nRF Cloud, ou Twilio et ntfy absents');
+  const useCircle = Boolean(env.DB);
+  if (!env.NRFCLOUD_WEBHOOK_TOKEN || (!useSms && !useNotification && !useCircle)) {
+    console.error('Configuration incomplète : jeton nRF Cloud, ou Twilio, ntfy et D1 absents');
     return reply(500, { erreur: 'configuration incomplète' });
   }
 
@@ -90,6 +80,7 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
   const alerts = extractAlerts(body);
   let sent = 0;
   let notified = 0;
+  let pushed = 0;
   let failed = 0;
 
   for (const alert of alerts) {
@@ -98,11 +89,18 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
       `Alerte ${alert.test ? 'de test' : 'RÉELLE'} du bijou ${alert.deviceId} : ` +
         `${alert.contacts.length} contact(s)`,
     );
-    const [results, notification] = await Promise.all([
+    const [results, notification, circle] = await Promise.all([
       Promise.all(
         (useSms ? alert.contacts : []).map((phone) => sendSms(env, phone, sms, fetchImpl)),
       ),
       useNotification ? sendNotification(env, alert, sms, fetchImpl) : null,
+      // Une panne de la base ne doit pas empêcher les SMS de partir.
+      useCircle
+        ? notifyCircle(env, alert, fetchImpl).catch((error) => ({
+            results: [{ ok: false }],
+            detail: `erreur : ${error.message}`,
+          }))
+        : null,
     ]);
     results.forEach((result, i) => {
       console.log(`SMS à ${mask(alert.contacts[i])} : ${result.detail}`);
@@ -114,16 +112,27 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
       if (notification.ok) notified++;
       else failed++;
     }
+    if (circle) {
+      console.log(`Proches sur l'application : ${circle.detail}`);
+      for (const result of circle.results) {
+        if (result.ok) pushed++;
+        else {
+          failed++;
+          if (result.detail) console.log(`Notification à un proche : ${result.detail}`);
+        }
+      }
+    }
   }
 
   // Une réponse en erreur demande à nRF Cloud de relivrer plus tard. On ne le
   // fait que si rien n'est parti : relivrer après un envoi partiel ferait
   // recevoir l'alerte en double à ceux qui l'ont déjà eue.
-  const status = failed > 0 && sent + notified === 0 ? 502 : 200;
+  const status = failed > 0 && sent + notified + pushed === 0 ? 502 : 200;
   return reply(status, {
     alertes: alerts.length,
     sms_envoyes: sent,
     notifications_envoyees: notified,
+    notifications_proches: pushed,
     envois_echoues: failed,
   });
 }

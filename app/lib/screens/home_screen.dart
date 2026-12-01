@@ -41,7 +41,7 @@ class HomeScreen extends StatelessWidget {
           _StatusCard(state: state),
           if (!config.isComplete) ...[
             const SizedBox(height: 16),
-            _Notice(
+            Notice(
               icon: Icons.warning_amber_rounded,
               color: warnOrange,
               text: count == 0
@@ -50,7 +50,7 @@ class HomeScreen extends StatelessWidget {
             ),
           ] else if (state.pendingSync) ...[
             const SizedBox(height: 16),
-            const _Notice(
+            const Notice(
               icon: Icons.sync,
               color: warnOrange,
               text: "Vos derniers réglages seront envoyés au bijou dès qu'il sera près du téléphone.",
@@ -206,36 +206,6 @@ class _StatusLine extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice({required this.icon, required this.color, required this.text});
-
-  final IconData icon;
-  final Color color;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF1E0),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color, width: 1.5),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 34, color: color),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(text, style: Theme.of(context).textTheme.bodyMedium),
-          ),
-        ],
-      ),
     );
   }
 }

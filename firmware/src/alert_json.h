@@ -30,6 +30,10 @@ enum alert_kind {
  * Si la position vient d'un relevé mis en mémoire, elle porte en plus son âge
  * en secondes : "position":{…,"age":420}.
  *
+ * Si l'application a choisi une clé de cercle, elle s'ajoute après les
+ * contacts : "key":"…". Le serveur s'en sert pour prévenir les proches qui ont
+ * l'application.
+ *
  * @p position vaut NULL si le bijou n'a pas pu se localiser, @p battery est
  * négatif si le niveau est inconnu et @p ts_ms vaut 0 si l'heure est inconnue :
  * le champ correspondant est alors absent.

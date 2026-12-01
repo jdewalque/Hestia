@@ -6,6 +6,7 @@ const Color brand = Color(0xFF0B5D5E);
 const Color okGreen = Color(0xFF1B6E2D);
 const Color warnOrange = Color(0xFFA34700);
 const Color ink = Color(0xFF14201F);
+const Color alertRed = Color(0xFFA3261E);
 
 ThemeData buildTheme() {
   final scheme = ColorScheme.fromSeed(

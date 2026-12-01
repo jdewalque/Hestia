@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +21,9 @@ class _FakeJewel extends DemoJewel {
   final List<String> commands = [];
   Map<String, dynamic>? storedConfig;
 
+  /// Réglages déjà présents dans le bijou, rendus par get_config.
+  Map<String, dynamic>? remoteConfig;
+
   @override
   ValueListenable<bool> get connected =>
       inRange.value ? super.connected : inRange;
@@ -31,6 +36,10 @@ class _FakeJewel extends DemoJewel {
   }) async {
     if (!inRange.value) throw const JewelException(JewelError.notConnected);
     commands.add(cmd);
+    if (cmd == 'get_config' && remoteConfig != null) {
+      await Future<void>.delayed(_delay);
+      return {'ok': true, 'config': remoteConfig};
+    }
     if (cmd == 'set_config') {
       storedConfig = args!['config'] as Map<String, dynamic>;
     }
@@ -150,6 +159,59 @@ void main() {
       },
     );
 
+    test('le premier réglage tire la clé du cercle, envoyée au bijou', () async {
+      final jewel = _FakeJewel();
+      final state = await _state(jewel);
+      await state.pair(demo: true);
+      await Future<void>.delayed(_delay * 5);
+      expect(state.config.circleKey, isEmpty);
+
+      await state.updateConfig(config);
+      await Future<void>.delayed(_delay * 5);
+      final key = state.config.circleKey;
+      expect(key, matches(RegExp(r'^[A-Za-z0-9_-]{22}$')));
+      expect(jewel.storedConfig!['key'], key);
+
+      // La clé ne change plus ensuite.
+      await state.updateConfig(state.config.copyWith(message: 'Vite'));
+      expect(state.config.circleKey, key);
+      await Future<void>.delayed(_delay * 5);
+      state.dispose();
+    });
+
+    test('des réglages d\'avant le cercle reçoivent une clé à la connexion', () async {
+      final jewel = _FakeJewel();
+      final state = await _state(jewel, {
+        'jewel_id': demoJewelId,
+        'jewel_checked': true,
+        'config': '{"name":"Marie","message":"Aidez-moi","contacts":[]}',
+      });
+      await Future<void>.delayed(_delay * 10);
+      expect(state.config.circleKey, isNotEmpty);
+      expect(jewel.storedConfig!['key'], state.config.circleKey);
+      expect(jewel.storedConfig!['name'], 'Marie');
+      expect(state.pendingSync, isFalse);
+      state.dispose();
+    });
+
+    test('le cercle déjà présent dans le bijou est gardé', () async {
+      // Application réinstallée et réglée avant de retrouver le bijou : la
+      // clé du bijou l'emporte, sinon ses proches ne seraient plus prévenus.
+      final jewelKey = 'K' * 22;
+      final jewel = _FakeJewel()
+        ..remoteConfig = {...config.toJson(), 'key': jewelKey};
+      final state = await _state(jewel, {
+        'jewel_id': demoJewelId,
+        'pending_sync': true,
+        'config': jsonEncode({...config.toJson(), 'key': 'L' * 22}),
+      });
+      await Future<void>.delayed(_delay * 10);
+      expect(state.config.circleKey, jewelKey);
+      expect(jewel.storedConfig!['key'], jewelKey);
+      expect(jewel.commands.take(2), ['get_config', 'set_config']);
+      state.dispose();
+    });
+
     test('un envoi en attente est repris au redémarrage', () async {
       final jewel = _FakeJewel();
       final state = await _state(jewel, {
@@ -175,6 +237,9 @@ void main() {
     final state = await tester.runAsync(() => _state(jewel));
     await tester.pumpWidget(HestiaApp(state: state!));
 
+    expect(find.text('Comment allez-vous utiliser l\'application ?'), findsOneWidget);
+    await tester.tap(find.text('Je porte le bijou'));
+    await tester.pumpAndSettle();
     expect(find.text('Rechercher mon bijou'), findsOneWidget);
     await tester.tap(find.text('Essayer sans bijou'));
     await tester.pumpAndSettle();

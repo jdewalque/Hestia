@@ -10,24 +10,27 @@ les documents cités au fil du texte.
 ```
                       Bluetooth                    réseau mobile (LTE-M / NB-IoT)
   Application  ◄──────────────────►  Bijou  ─────────────────────────────────────┐
-  (réglages)                          │                                         │
-                                      │ SMS direct (modem)                       ▼
-                                      ▼                                     nRF Cloud
-                                  Contacts  ◄── SMS / WhatsApp ── Twilio ◄── Serveur
-                                      ▲                                  d'alertes
-                                      └──────── notification ── ntfy ◄─────────┘
+  du porteur                          │                                         │
+  (réglages, invitations)             │ SMS direct (modem)                       ▼
+        │                             ▼                                     nRF Cloud
+        │                         Contacts  ◄── SMS / WhatsApp ── Twilio ◄── Serveur
+        │                             ▲                                  d'alertes
+        │                             ├──────── notification ── ntfy ◄─────────┤
+        │ code                        │                                         │
+        └────────────────────►  Application  ◄── notification ── Firebase ◄────┘
+                                du proche
 ```
 
 | Élément | Dossier | Rôle |
 |---|---|---|
 | **Bijou** | `firmware/` | Prototype sur Thingy:91 X. Un appui long sur le bouton localise le bijou et envoie l'alerte. |
-| **Application mobile** | `app/` | Flutter, Android et iPhone. Sert seulement à régler le bijou (contacts, nom, message) et à lancer une alerte de test. |
+| **Application mobile** | `app/` | Flutter, Android et iPhone. Deux rôles, choisis au premier lancement. **Porteur** : régler le bijou (contacts, nom, message), inviter ses contacts sur l'application, lancer une alerte de test. **Proche** (sans bijou) : recevoir les alertes en notification et les consulter. |
 | **nRF Cloud** | (service de Nordic) | Reçoit les alertes du bijou, convertit les relevés Wi-Fi et d'antennes en coordonnées, et pousse les alertes au serveur. |
-| **Serveur d'alertes** | `server/` | Worker Cloudflare. Transforme chaque alerte reçue de nRF Cloud en SMS ou WhatsApp (par Twilio) et en notification (par ntfy). Il ne stocke rien. |
+| **Serveur d'alertes** | `server/` | Worker Cloudflare. Transforme chaque alerte reçue de nRF Cloud en SMS ou WhatsApp (par Twilio), en notification aux proches qui ont l'application (par Firebase) et en notification ntfy. Garde, dans une base D1, les cercles de proches et les alertes des 30 derniers jours. |
 
-**Les alertes ne passent jamais par le téléphone ni par le Bluetooth** : elles
-partent du bijou par le réseau mobile. L'application peut être fermée, ou le
-téléphone loin.
+**Les alertes ne passent jamais par le téléphone du porteur ni par le
+Bluetooth** : elles partent du bijou par le réseau mobile. L'application du
+porteur peut être fermée, ou le téléphone loin.
 
 ## Le bijou
 
@@ -108,8 +111,9 @@ Quand les deux marchent, les contacts reçoivent le message deux fois.
 ## Le chemin côté serveur
 
 ```
-Bijou ─CoAP─► nRF Cloud ─HTTP (Message Routing)─► Serveur ─► Twilio ─► SMS ou WhatsApp
-                                                     └─────► ntfy ───► notification
+Bijou ─CoAP─► nRF Cloud ─HTTP (Message Routing)─► Serveur ─► Twilio ───► SMS ou WhatsApp
+                                                     ├─────► Firebase ─► notification aux proches
+                                                     └─────► ntfy ─────► notification
 ```
 
 1. nRF Cloud pousse chaque message du bijou au serveur, avec un jeton et une
@@ -119,13 +123,26 @@ Bijou ─CoAP─► nRF Cloud ─HTTP (Message Routing)─► Serveur ─► Twi
 3. Il envoie :
    - un SMS par contact via Twilio, ou un message WhatsApp si l'expéditeur
      Twilio est un numéro WhatsApp (`src/twilio.js`) ;
+   - une notification à chaque proche qui a rejoint le cercle du bijou sur
+     l'application, si l'alerte porte la clé du cercle (`src/circle.js`,
+     `src/fcm.js`). L'alerte est gardée 30 jours pour que l'application
+     l'affiche même si la notification a été manquée ;
    - une notification ntfy si un sujet est configuré (`src/ntfy.js`). Toucher
      la notification ouvre la carte.
 
-Le serveur ne stocke rien : les numéros des contacts arrivent dans chaque
-alerte. Mise en service, réglages et essais : `server/README.md`.
+Pour les SMS, le serveur ne stocke rien : les numéros des contacts arrivent
+dans chaque alerte. Pour les notifications, il garde les cercles (empreinte de
+la clé, nom du porteur, proches qui ont rejoint) et les alertes récentes.
+Il sert aussi l'API de l'application (`src/api.js`) : invitations, inscription
+des téléphones des proches, lecture des alertes. Mise en service, réglages et
+essais : `server/README.md` et `docs/notifications.md`.
 
 ## L'application
+
+Au premier lancement, l'application demande si le téléphone sert au porteur
+du bijou ou à un proche qui reçoit ses alertes.
+
+### Porteur
 
 - **Réglages** : contacts d'urgence (5 au plus), nom du porteur, message.
   Enregistrés dans le téléphone, puis envoyés au bijou dès qu'il est à
@@ -138,6 +155,28 @@ alerte. Mise en service, réglages et essais : `server/README.md`.
   revient à portée.
 - **Mode démonstration** (`app/lib/jewel/demo_jewel.dart`) : un bijou simulé
   qui répond comme le vrai, pour essayer l'application sans Thingy.
+- **Cercle de proches** : au premier réglage, l'application tire une clé
+  secrète et l'envoie au bijou, qui la joint à chaque alerte. Sous chaque
+  contact, « Inviter sur l'application » crée un code d'invitation à usage
+  unique, à partager par SMS ou WhatsApp. Un contact qui a rejoint est
+  signalé ; le retirer coupe aussi ses notifications.
+
+### Proche
+
+- **Rejoindre** avec le code reçu du porteur. On peut suivre plusieurs
+  personnes.
+- **Notifications** : chaque alerte arrive en notification prioritaire
+  (Firebase). La toucher, ou la recevoir application ouverte, affiche
+  l'alerte en plein écran : message, heure, position et sa précision,
+  batterie, bouton « Voir sur la carte », bouton « Appeler les secours
+  (112) ».
+- **Accueil** : la dernière alerte non vue en tête, les personnes suivies,
+  les dernières alertes. Relu à chaque ouverture et toutes les minutes, gardé
+  sur le téléphone pour rester lisible sans réseau.
+- Sur iPhone, les notifications attendent un compte Apple Developer payant ;
+  en attendant, les alertes s'affichent à l'ouverture de l'application.
+
+Détails et mise en service : `docs/notifications.md`.
 
 Les commandes échangées (`get_status`, `get_config`, `set_config`,
 `test_alert`) et leurs erreurs sont décrites dans `docs/protocole-ble.md`.
@@ -156,7 +195,7 @@ Les commandes échangées (`get_status`, `get_config`, `set_config`,
 | `text.c` | Rédaction des SMS, conversion des caractères. |
 | `net.c` | Réseau mobile et session nRF Cloud. |
 | `link.c` | Dialogue avec l'application (lignes JSON sur la liaison série). |
-| `config.c`, `config_json.c` | Réglages : stockage en mémoire flash et JSON. |
+| `config.c`, `config_json.c` | Réglages (dont la clé du cercle) : stockage en mémoire flash et JSON. |
 | `battery.c` | Niveau de batterie, estimé d'après la tension. |
 
 La logique indépendante du matériel (SMS, JSON, réglages) est testée sur PC :
@@ -170,18 +209,26 @@ La logique indépendante du matériel (SMS, JSON, réglages) est testée sur PC 
 | `alert.js` | Lecture des alertes et rédaction des SMS. |
 | `twilio.js` | Envoi par SMS ou WhatsApp via Twilio. |
 | `ntfy.js` | Envoi en notification ntfy. |
+| `circle.js` | Alerte gardée et envoyée aux proches du cercle. |
+| `fcm.js` | Envoi des notifications par Firebase Cloud Messaging. |
+| `api.js` | API de l'application : cercle, invitations, téléphones des proches, alertes. |
+| `secrets.js` | Empreintes, signatures, tirages aléatoires. |
 
-Tests : `server/test/`, lancés avec `npm test`.
+Schéma de la base : `server/migrations/`. Tests : `server/test/`, lancés avec
+`npm test`.
 
 ### `app/lib/`
 
 | Fichier | Rôle |
 |---|---|
 | `main.dart`, `theme.dart` | Démarrage et apparence. |
-| `app_state.dart` | État de l'application : réglages, synchronisation, état du bijou. |
+| `app_state.dart` | État de l'application : rôle, réglages, synchronisation, état du bijou, cercle du porteur. |
+| `caregiver_state.dart` | Côté proche : personnes suivies, alertes, notifications. |
 | `models.dart` | Réglages et contacts. |
 | `jewel/` | Liaison avec le bijou : Bluetooth (`ble_jewel.dart`), bijou simulé (`demo_jewel.dart`), format des messages (`protocol.dart`). |
-| `screens/` | Écrans : bienvenue, accueil, contacts, message, test. |
+| `cloud/` | Serveur d'alertes : client de l'API (`hestia_api.dart`), données (`cloud_models.dart`), notifications Firebase (`push.dart`). |
+| `firebase_options.dart` | Réglages Firebase, remplacés par `flutterfire configure`. |
+| `screens/` | Écrans : rôle, bienvenue, accueil, contacts, message, test ; `caregiver/` pour le proche : accueil, code, alerte. |
 
 ## Fonctionnalités
 
@@ -194,8 +241,11 @@ Tests : `server/test/`, lancés avec `npm test`.
 - Âge de la position indiqué dans le SMS, le message nRF Cloud et les envois
   du serveur.
 - Serveur d'alertes : SMS ou WhatsApp par Twilio, notifications ntfy.
+- Notifications aux proches qui ont l'application, sur invitation du porteur
+  (Firebase ; iPhone en attente d'un compte Apple payant). Les SMS partent
+  toujours en parallèle.
 - Application de réglage par Bluetooth, avec alerte de test et mode
-  démonstration.
+  démonstration ; mode proche sans bijou.
 - Niveau de batterie et état du réseau visibles dans l'application.
 
 ### Envisagé
@@ -223,7 +273,10 @@ mobiles.
 
 - **Bluetooth non sécurisé** : toute personne à portée peut lire et modifier
   les réglages.
-- **Les numéros des contacts transitent par nRF Cloud**, dans chaque alerte.
+- **Les numéros des contacts et la clé du cercle transitent par nRF Cloud**,
+  dans chaque alerte. La clé passe aussi par le Bluetooth, non chiffré.
+- **SMS et notification en double** pour les proches qui ont l'application,
+  tant que les SMS ne sont pas réservés aux contacts sans application.
 - **SMS directs** : ils demandent une SIM et un réseau qui acheminent les
   SMS. Avec la SIM Proximus essayée, le bijou n'est accepté qu'en NB-IoT, où
   les SMS ne passent pas.
@@ -234,6 +287,8 @@ mobiles.
 
 - `firmware/README.md` : compiler, flasher, voyant, format du message
   nRF Cloud, localisation en détail.
-- `server/README.md` : déployer le serveur, Twilio, WhatsApp, ntfy.
+- `server/README.md` : déployer le serveur, Twilio, WhatsApp, ntfy, API de
+  l'application.
+- `docs/notifications.md` : notifications aux proches, Firebase, iPhone.
 - `docs/protocole-ble.md` : dialogue entre l'application et le bijou.
 - `docs/consommation.md` : consommation estimée, autonomie et pistes.

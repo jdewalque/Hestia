@@ -68,7 +68,7 @@ test('envoie un SMS à chaque contact', async () => {
   const response = await handleRequest(post(delivery()), env, twilio.fetchImpl);
 
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { alertes: 1, sms_envoyes: 2, notifications_envoyees: 0, envois_echoues: 0 });
+  assert.deepEqual(await response.json(), { alertes: 1, sms_envoyes: 2, notifications_envoyees: 0, notifications_proches: 0, envois_echoues: 0 });
   assert.equal(response.headers.get('x-nrfcloud-team-id'), 'equipe');
 
   assert.deepEqual(twilio.sms.map((s) => s.To), ['+32470123456', '+33612345678']);
@@ -143,7 +143,7 @@ test('demande une nouvelle livraison seulement si aucun SMS n\'est parti', async
   const partial = fakeTwilio((to) => to === '+32470123456');
   const response = await handleRequest(post(delivery()), env, partial.fetchImpl);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { alertes: 1, sms_envoyes: 1, notifications_envoyees: 0, envois_echoues: 1 });
+  assert.deepEqual(await response.json(), { alertes: 1, sms_envoyes: 1, notifications_envoyees: 0, notifications_proches: 0, envois_echoues: 1 });
 });
 
 test('utilise un Messaging Service si TWILIO_FROM en désigne un', async () => {
@@ -182,7 +182,7 @@ test('envoie une notification ntfy quand un sujet est configuré', async () => {
 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
-    alertes: 1, sms_envoyes: 0, notifications_envoyees: 1, envois_echoues: 2,
+    alertes: 1, sms_envoyes: 0, notifications_envoyees: 1, notifications_proches: 0, envois_echoues: 2,
   });
   const push = calls.find((c) => c.url === 'https://ntfy.sh/hestia-essai');
   assert.equal(push.headers.title, 'Hestia - alerte de test');

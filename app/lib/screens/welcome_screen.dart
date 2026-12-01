@@ -105,6 +105,19 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             const SizedBox(height: 16),
             const _Step(number: '3', text: 'Appuyez sur le bouton ci-dessous.'),
           ],
+          if (!_searching) ...[
+            const SizedBox(height: 24),
+            Center(
+              child: TextButton(
+                onPressed: () =>
+                    AppScope.of(context).chooseRole(Role.caregiver),
+                child: const Text(
+                  "Je n'ai pas de bijou : recevoir les alertes d'un proche",
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

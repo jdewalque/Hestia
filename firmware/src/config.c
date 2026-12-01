@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <stddef.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -9,9 +10,14 @@
 
 LOG_MODULE_REGISTER(config, LOG_LEVEL_INF);
 
-/* Le suffixe change si la structure enregistrée change de forme. */
+/* Le suffixe change si la structure enregistrée change de forme. Seul ajout
+ * accepté sans changer de suffixe : un champ en fin de structure (la clé du
+ * cercle). Les réglages enregistrés avant son ajout sont plus courts et se
+ * relisent tels quels, avec une clé vide.
+ */
 #define SETTINGS_TREE "hestia"
 #define SETTINGS_KEY  "cfg1"
+#define SETTINGS_LEN_WITHOUT_KEY offsetof(struct hestia_config, key)
 
 static struct hestia_config current;
 static K_MUTEX_DEFINE(lock);
@@ -23,13 +29,15 @@ static int settings_set_cb(const char *key, size_t len, settings_read_cb read_cb
 	if (strcmp(key, SETTINGS_KEY) != 0) {
 		return -ENOENT;
 	}
-	if (len != sizeof(loaded)) {
+	if (len != sizeof(loaded) && len != SETTINGS_LEN_WITHOUT_KEY) {
 		LOG_WRN("Réglages enregistrés illisibles (taille %zu), ignorés", len);
 		return 0;
 	}
-	if (read_cb(cb_arg, &loaded, sizeof(loaded)) != sizeof(loaded)) {
+	memset(&loaded, 0, sizeof(loaded));
+	if (read_cb(cb_arg, &loaded, len) != len) {
 		return -EIO;
 	}
+	loaded.key[sizeof(loaded.key) - 1] = '\0';
 	if (loaded.contact_count > CFG_MAX_CONTACTS) {
 		return 0;
 	}

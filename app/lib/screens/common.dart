@@ -1,9 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../cloud/hestia_api.dart';
 import '../jewel/jewel_link.dart';
 
 /// Explique une erreur en français simple, avec ce qu'il faut faire.
 String describeError(Object error) {
+  if (error is CloudException) {
+    return switch (error.error) {
+      CloudError.network => "Pas de connexion à Internet. Vérifiez le Wi-Fi ou les données mobiles du téléphone, puis réessayez.",
+      CloudError.invalidCode => "Ce code n'est pas valable. Il a peut-être expiré (il dure 7 jours) ou déjà servi : demandez-en un nouveau à votre proche.",
+      CloudError.server => "Le service d'alertes ne répond pas correctement. Réessayez dans quelques minutes.",
+    };
+  }
   if (error is! JewelException) {
     return "Une erreur s'est produite. Veuillez réessayer.";
   }
@@ -78,24 +86,60 @@ Future<bool> confirm(
   return result ?? false;
 }
 
+/// « à l'instant », « il y a 5 min », « aujourd'hui à 14:05 », « hier à
+/// 9:30 », « le 12/11 à 14:05 ».
+String describeTime(DateTime time, {DateTime? now}) {
+  now ??= DateTime.now();
+  final elapsed = now.difference(time);
+  if (elapsed < const Duration(minutes: 1)) return "à l'instant";
+  if (elapsed < const Duration(hours: 1)) return 'il y a ${elapsed.inMinutes} min';
+  final clock = '${time.hour}:${time.minute.toString().padLeft(2, '0')}';
+  final day = DateTime(time.year, time.month, time.day);
+  final days = DateTime(now.year, now.month, now.day).difference(day).inDays;
+  if (days == 0) return "aujourd'hui à $clock";
+  if (days == 1) return 'hier à $clock';
+  final date = '${time.day.toString().padLeft(2, '0')}/${time.month.toString().padLeft(2, '0')}';
+  return 'le $date à $clock';
+}
+
+/// « 7 min », « 1 h 05 », « 2 jours », comme les SMS du bijou.
+String describeDuration(Duration d) {
+  if (d < const Duration(minutes: 1)) return "moins d'une minute";
+  if (d < const Duration(hours: 1)) return '${d.inMinutes} min';
+  if (d < const Duration(days: 1)) {
+    return '${d.inHours} h ${(d.inMinutes % 60).toString().padLeft(2, '0')}';
+  }
+  return d.inDays == 1 ? '1 jour' : '${d.inDays} jours';
+}
+
 /// Page standard : contenu défilant et boutons d'action fixés en bas.
+/// Avec [onRefresh], tirer la page vers le bas la met à jour.
 class PageBody extends StatelessWidget {
-  const PageBody({super.key, required this.children, this.actions = const []});
+  const PageBody({
+    super.key,
+    required this.children,
+    this.actions = const [],
+    this.onRefresh,
+  });
 
   final List<Widget> children;
   final List<Widget> actions;
+  final Future<void> Function()? onRefresh;
 
   @override
   Widget build(BuildContext context) {
+    Widget list = ListView(
+      physics: onRefresh == null ? null : const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      children: children,
+    );
+    if (onRefresh != null) {
+      list = RefreshIndicator(onRefresh: onRefresh!, child: list);
+    }
     return SafeArea(
       child: Column(
         children: [
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-              children: children,
-            ),
-          ),
+          Expanded(child: list),
           if (actions.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -108,6 +152,50 @@ class PageBody extends StatelessWidget {
                 ],
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Encadré d'avertissement ou d'information, avec une action facultative.
+class Notice extends StatelessWidget {
+  const Notice({
+    super.key,
+    required this.icon,
+    required this.color,
+    required this.text,
+    this.action,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String text;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF1E0),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color, width: 1.5),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 34, color: color),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(text, style: Theme.of(context).textTheme.bodyMedium),
+                ?action,
+              ],
+            ),
+          ),
         ],
       ),
     );

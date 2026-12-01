@@ -1,15 +1,21 @@
 # Serveur d'alertes
 
 Petit serveur (un Worker Cloudflare) qui transforme les alertes du bijou en
-SMS :
+SMS et en notifications :
 
 ```
-Bijou → nRF Cloud → ce serveur → Twilio → SMS aux contacts
+Bijou → nRF Cloud → ce serveur ─→ Twilio ──→ SMS aux contacts
+                                └→ Firebase → notification aux proches qui ont l'application
 ```
 
 nRF Cloud lui pousse chaque message du bijou. Pour une alerte `HESTIA_ALERT`,
 il envoie à chaque contact le message, un lien vers la carte et la marge
-d'erreur. Il ne stocke rien : les numéros des contacts arrivent dans l'alerte.
+d'erreur. Les numéros des contacts arrivent dans l'alerte : pour les SMS, il
+ne stocke rien.
+
+Pour les notifications, il garde dans une base D1 les proches qui ont rejoint
+le cercle d'un bijou depuis l'application, et les alertes des 30 derniers
+jours. Cette partie est facultative : voir « Notifications aux proches ».
 
 ## Mise en service
 
@@ -111,9 +117,13 @@ NRFCLOUD_WEBHOOK_SECRET=<secret>
 ```
 
 Résultat attendu :
-`{"alertes":1,"sms_envoyes":1,"notifications_envoyees":0,"envois_echoues":0}`,
+`{"alertes":1,"sms_envoyes":1,"notifications_envoyees":0,"notifications_proches":0,"envois_echoues":0}`,
 et le SMS arrive. En cas d'échec, les journaux (voir plus bas) donnent la raison fournie
 par Twilio.
+
+Avec la clé du cercle d'un bijou en troisième argument, la fausse alerte part
+aussi en notification aux proches de ce cercle (voir « Notifications aux
+proches »).
 
 ### 6. Demander à nRF Cloud de pousser les messages
 
@@ -201,6 +211,86 @@ Ce n'est pas un remplacement des SMS : seuls les téléphones abonnés au sujet
 sont prévenus, pas les contacts choisis dans l'application. Pour arrêter,
 supprimer le réglage avec `npx wrangler secret delete NTFY_TOPIC`.
 
+## Notifications aux proches
+
+Les proches qui installent l'application et rejoignent le cercle du porteur
+reçoivent chaque alerte en notification, en plus du SMS. Fonctionnement,
+mise en service de Firebase et de l'application, iPhone :
+`docs/notifications.md`. Côté serveur, il faut une base D1 et le compte de
+service Firebase.
+
+### Base de données
+
+```bash
+npx wrangler d1 create hestia
+```
+
+Dans `wrangler.toml`, retirer les `#` du bloc `[[d1_databases]]` et remplacer
+`database_id` par l'identifiant affiché, puis :
+
+```bash
+npx wrangler d1 migrations apply hestia --remote
+```
+
+```bash
+npx wrangler deploy
+```
+
+Les tables sont décrites dans `migrations/0001_proches.sql`. Une future
+modification du schéma se fera par un nouveau fichier dans `migrations/`,
+appliqué par la même commande.
+
+### Firebase
+
+```bash
+npx wrangler secret put FCM_SERVICE_ACCOUNT < <fichier du compte de service>.json
+```
+
+| Réglage | Valeur |
+|---|---|
+| `FCM_SERVICE_ACCOUNT` | Le fichier JSON du compte de service Firebase, en entier (console Firebase → Paramètres du projet → Comptes de service → Générer une nouvelle clé privée). |
+
+Sans ce réglage, les alertes sont tout de même gardées et visibles dans
+l'application, mais aucune notification ne part.
+
+### API de l'application
+
+Sous `/api/`, en JSON. Chaque requête porte un secret dans l'en-tête
+`Authorization: Bearer <secret>` :
+
+- le **porteur** utilise la clé du cercle, celle que son application a
+  envoyée au bijou (16 à 32 caractères `[A-Za-z0-9_-]`) ;
+- un **proche** utilise le secret de son téléphone, tiré par l'application
+  (32 à 128 caractères).
+
+| Qui | Route | Corps | Réponse |
+|---|---|---|---|
+| Porteur | `PUT /api/cercle` | `{"nom", "contacts": [{"telephone"}]}` | `{"membres": [{"id", "nom", "telephone", "depuis"}]}`. Crée le cercle ; retire les proches et invitations dont le numéro n'est plus dans les contacts. |
+| Porteur | `POST /api/cercle/invitations` | `{"nom", "telephone"}` du contact | `{"code", "expire_le"}`. Code de 8 caractères, à usage unique, valable 7 jours. 20 en attente au plus. |
+| Proche | `PUT /api/appareil` | `{"jeton", "plateforme"}` | `{"ok": true}`. Jeton Firebase, ou `null` si les notifications sont indisponibles. |
+| Proche | `DELETE /api/appareil` | – | Oublie le téléphone et ses suivis. |
+| Proche | `POST /api/rejoindre` | `{"code"}` | `{"suivi": {"id", "nom", "depuis"}}`, ou 404 si le code est inconnu, expiré ou déjà utilisé. |
+| Proche | `GET /api/suivis` | – | `{"suivis": […], "alertes": […]}` : alertes des 30 derniers jours, depuis l'arrivée du proche, 50 au plus. |
+| Proche | `DELETE /api/suivis/<id>` | – | Ne plus suivre ce cercle. |
+
+Les dates sont en millisecondes depuis 1970. En cas d'erreur :
+`{"erreur": "…"}` avec le code HTTP correspondant (400, 401, 404, 429, 503).
+
+### Envoi d'une alerte
+
+Si l'alerte porte une clé (`key`) et que le cercle existe, le serveur garde
+l'alerte, puis l'envoie à chaque téléphone membre qui a un jeton :
+
+- titre « Marie a besoin d'aide » (ou « Alerte de test : Marie »), texte du
+  message et indication sur la position ;
+- en données, de quoi afficher l'alerte même sans joindre le serveur ;
+- priorité haute, canal Android `alertes` (ou `essais`), notification
+  « urgente » (`time-sensitive`) sur iPhone.
+
+Un jeton que Firebase ne connaît plus (application désinstallée) est oublié.
+Une alerte relivrée par nRF Cloud n'est gardée qu'une fois. Si la base est en
+panne, les SMS partent quand même.
+
 ## Journaux
 
 En direct, pendant un essai :
@@ -223,11 +313,13 @@ npm test
 - **Authentification** : le serveur refuse toute requête sans le bon jeton
   (`x-api-key`) et, si un secret est configuré, sans la bonne signature
   (`x-nrfcloud-signature`). Il refuse tout s'il lui manque le jeton, ou s'il
-  n'a ni les trois réglages Twilio ni un sujet ntfy.
+  n'a ni les trois réglages Twilio, ni un sujet ntfy, ni la base D1.
 - **Nouvelle livraison** : si rien ne part (ni SMS ni notification), le serveur répond en erreur et
   nRF Cloud relivre l'alerte plus tard. Après un envoi partiel, il ne demande
   pas de nouvelle livraison, pour ne pas envoyer l'alerte en double à ceux qui
   l'ont reçue.
+- **SMS et notification** : un proche qui a rejoint le cercle reçoit les
+  deux. C'est voulu tant que les notifications n'ont pas fait leurs preuves.
 - **Double SMS possible** : le bijou tente toujours ses propres SMS. Le jour où
   sa carte SIM les achemine, les contacts recevront l'alerte deux fois (bijou
   et serveur) ; il faudra alors désactiver l'une des deux voies.

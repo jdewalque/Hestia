@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Reçoit les alertes du bijou Hestia depuis nRF Cloud et les envoie par SMS.",
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/*.test.js",
     "deploy": "wrangler deploy",
     "logs": "wrangler tail"
   },
