@@ -25,6 +25,19 @@ int position_init(void);
  */
 bool position_get(struct text_position *out);
 
+/* Déroulement de la dernière localisation, pour les rapports de mesures. */
+struct position_stats {
+	/* Relevé qui a donné la position : "wifi" (actuel), "wifi_memoire"
+	 * (moins de 30 min), "antennes", "wifi_ancien" ; NULL si aucune.
+	 */
+	const char *source;
+	/* Bornes Wi-Fi et antennes (actuelle comprise) vues pendant l'alerte. */
+	int wifi_aps;
+	int cells;
+};
+
+void position_stats_get(struct position_stats *out);
+
 /* Reprend les relevés en arrière-plan. */
 void position_resume(void);
 

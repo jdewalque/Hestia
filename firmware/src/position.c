@@ -67,6 +67,8 @@ static struct cell_record *volatile cells_target;
 static K_MUTEX_DEFINE(lock);
 static K_SEM_DEFINE(scan_done, 0, 1);
 static atomic_t paused;
+/* Relevé qui a donné la dernière position (voir position_stats_get()). */
+static const char *last_source;
 
 static void wifi_copy(struct wifi_record *dst, const struct wifi_scan_info *src, int64_t time_ms)
 {
@@ -212,6 +214,8 @@ struct attempt {
 	/* Relevé fait pendant l'alerte : la position est actuelle. */
 	bool current;
 	const char *what;
+	/* Nom court pour les rapports de mesures. */
+	const char *code;
 };
 
 /* Fait convertir un relevé en coordonnées par nRF Cloud. */
@@ -242,6 +246,7 @@ static enum resolve_result resolve(const struct attempt *attempt, struct text_po
 	out->longitude = result.lon;
 	out->accuracy = (float)result.unc;
 	out->age_s = attempt->current ? 0 : age_s(time_ms);
+	last_source = attempt->code;
 	LOG_INF("Position obtenue par %s (marge %u m, âge %u s)", attempt->what,
 		result.unc, out->age_s);
 	return RESOLVED;
@@ -265,19 +270,22 @@ static bool resolve_best(struct text_position *out)
 
 	if (fresh_wifi.valid) {
 		attempts[count++] = (struct attempt){
-			.wifi = &fresh_wifi, .current = true, .what = "Wi-Fi actuel"};
+			.wifi = &fresh_wifi, .current = true, .what = "Wi-Fi actuel",
+			.code = "wifi"};
 	}
 	if (stored_wifi_recent) {
 		attempts[count++] = (struct attempt){
-			.wifi = &stored_wifi, .what = "Wi-Fi mémorisé"};
+			.wifi = &stored_wifi, .what = "Wi-Fi mémorisé", .code = "wifi_memoire"};
 	}
 	if (fresh_cells.valid) {
 		attempts[count++] = (struct attempt){
-			.cells = &fresh_cells, .current = true, .what = "antennes actuelles"};
+			.cells = &fresh_cells, .current = true, .what = "antennes actuelles",
+			.code = "antennes"};
 	}
 	if (stored_wifi.valid && !stored_wifi_recent) {
 		attempts[count++] = (struct attempt){
-			.wifi = &stored_wifi, .what = "ancien Wi-Fi mémorisé"};
+			.wifi = &stored_wifi, .what = "ancien Wi-Fi mémorisé",
+			.code = "wifi_ancien"};
 	}
 
 	if (count == 0) {
@@ -327,6 +335,7 @@ bool position_get(struct text_position *out)
 
 	fresh_wifi.valid = false;
 	fresh_cells.valid = false;
+	last_source = NULL;
 	scan(&fresh_wifi, &fresh_cells, ALERT_SCAN_TIMEOUT_MS);
 
 	found = resolve_best(out);
@@ -338,6 +347,19 @@ bool position_get(struct text_position *out)
 
 	k_mutex_unlock(&lock);
 	return found;
+}
+
+void position_stats_get(struct position_stats *out)
+{
+	const struct lte_lc_cells_info *cells = &fresh_cells.info;
+
+	out->source = last_source;
+	out->wifi_aps = fresh_wifi.valid ? fresh_wifi.info.cnt : 0;
+	out->cells = 0;
+	if (fresh_cells.valid) {
+		out->cells = (cells->current_cell.id != LTE_LC_CELL_EUTRAN_ID_INVALID ? 1 : 0) +
+			     cells->ncells_count + cells->gci_cells_count;
+	}
 }
 
 void position_resume(void)
