@@ -12,6 +12,8 @@ l'application. Prototype sur Thingy:91 X.
   et en notifications (voir `server/README.md`).
 - `docs/protocole-ble.md` — dialogue entre l'application et le bijou.
 - `docs/consommation.md` — consommation estimée et autonomie du bijou.
+- `docs/consommation/` — modèle Excel de consommation par architecture (PCB).
+- `docs/essais/` — essais de signal en situation réelle (Excel et statistiques).
 - `docs/notifications.md` — notifications aux proches qui ont l'application.
 
 ## Application
