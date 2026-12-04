@@ -1,0 +1,17 @@
+# Réglages propres au firmware Hestia.
+
+menu "Hestia"
+
+config HESTIA_RADIO_REPORT
+	bool "Rapport de mesures après chaque alerte"
+	default y
+	help
+	  Après chaque alerte, envoie à nRF Cloud un message HESTIA_RADIO qui
+	  décrit son déroulement : signal mesuré par le modem (AT%CONEVAL),
+	  attente du réseau, durée de la localisation et de l'envoi, voie qui a
+	  marché. Sert aux essais de terrain. Les rapports qui ne peuvent pas
+	  partir sont gardés en mémoire et renvoyés plus tard.
+
+endmenu
+
+source "Kconfig.zephyr"

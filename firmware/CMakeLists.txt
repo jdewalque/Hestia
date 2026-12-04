@@ -13,6 +13,8 @@ target_sources(app PRIVATE
   src/link.c
   src/net.c
   src/position.c
+  src/report.c
+  src/report_json.c
   src/text.c
   src/ui.c
 )

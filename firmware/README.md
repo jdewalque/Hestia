@@ -74,6 +74,58 @@ prochain envoi de l'application.
 nRF Cloud pousse ce message au serveur d'alertes, qui envoie les SMS et les
 notifications : voir `server/README.md`.
 
+### Rapport de mesures (essais de terrain)
+
+Après chaque alerte, réussie ou non, le bijou envoie à nRF Cloud un second
+message, `HESTIA_RADIO`, qui décrit comment elle s'est passée. Il sert aux
+essais dans la rue, le tram, le métro… : rien n'est à relever sur le bijou au
+moment de l'essai. Le serveur d'alertes ne traite que `HESTIA_ALERT` et ignore
+ces rapports.
+
+```json
+{
+  "appId": "HESTIA_RADIO",
+  "messageType": "DATA",
+  "ts": 1700000050000,
+  "data": {
+    "seq": 3, "type": "real", "result": "ok",
+    "alert_ts": 1700000000000, "uptime_s": 3600, "battery": 82, "total_ms": 40500,
+    "net": {"at_press": true, "wait_ms": 0, "mode": "LTE-M", "plmn": "22210",
+            "band": 20, "earfcn": 6300, "cell_id": "00A1B2C3", "pci": 123, "rrc": "idle"},
+    "radio": {"rsrp": -97, "rsrq": -12.5, "snr": 6, "ce_level": 0, "energy": 7,
+              "tx_power": 10, "tx_rep": 1, "rx_rep": 1, "pathloss": 110},
+    "position": {"ms": 8200, "source": "wifi", "wifi_aps": 7, "cells": 3, "accuracy": 21},
+    "cloud": {"ok": true, "ms": 900, "at_ms": 9100},
+    "sms": {"contacts": 2, "sent": 0, "ms": 31000}
+  }
+}
+```
+
+| Champ | Signification |
+|---|---|
+| `seq` | Numéro du rapport depuis l'allumage : un trou signale un rapport perdu. |
+| `result` | `ok` si l'alerte est partie, sinon `no_network`, `send_failed`, `no_contact`. |
+| `alert_ts` | Heure de l'appui (ms depuis 1970). Absente si l'heure est inconnue ; `uptime_s` (secondes depuis l'allumage) reste toujours là. |
+| `total_ms` | De l'appui à la fin de l'alerte, SMS compris. |
+| `net.at_press` | Le bijou était déjà inscrit sur le réseau au moment de l'appui. |
+| `net.wait_ms` | Attente du réseau mobile (absent s'il n'a pas été trouvé en 2 min). |
+| `net.mode`, `plmn`, `band`, `earfcn`, `cell_id`, `pci` | Type de réseau (`LTE-M` ou `NB-IoT`), opérateur (MCC + MNC), bande, fréquence et cellule. |
+| `radio` | Mesures du modem (`AT%CONEVAL`) juste après l'envoi : `rsrp` en dBm, `rsrq` et `snr` en dB, `ce_level` (répétitions, 0 à 3), `energy` (coût estimé d'un envoi, de 5 = excessif à 9 = excellent), `tx_power` (dBm), `tx_rep` et `rx_rep` (répétitions), `pathloss` (dB). Si la mesure échoue : `{"error": code}`, avec 1 = aucune cellule, 3 = cellules interdites, 6 = pas inscrit. |
+| `position` | Durée de la localisation, relevé qui a donné la position (`wifi`, `wifi_memoire`, `antennes`, `wifi_ancien` ou `none`), bornes Wi-Fi et antennes vues, marge d'erreur en mètres, et `age` si la position vient de la mémoire. |
+| `cloud` | Envoi de l'alerte à nRF Cloud : réussite, durée de l'envoi (`ms`) et délai depuis l'appui jusqu'à l'accusé de réception (`at_ms`). |
+| `sms` | SMS directs : contacts, SMS partis, durée. |
+
+Les durées comptent à partir du moment où l'alerte démarre, c'est-à-dire après
+l'appui maintenu de 1,5 s. Elles ne comprennent pas le trajet nRF Cloud →
+serveur → SMS jusqu'au téléphone du proche.
+
+Si le rapport ne peut pas partir (pas de réseau, nRF Cloud injoignable), le
+bijou le garde en mémoire (16 au plus, perdus s'il s'éteint) et réessaie après
+chaque alerte et toutes les 2 minutes.
+
+Pour un bijou de série, désactiver les rapports avec
+`CONFIG_HESTIA_RADIO_REPORT=n` dans `prj.conf`.
+
 ### Voyant
 
 | Voyant | Signification |
@@ -182,8 +234,8 @@ Avec une sonde de débogage branchée sur le Thingy (interrupteur SWD sur
 
 ## Tests
 
-La logique indépendante du matériel (lecture des réglages, rédaction des SMS)
-se teste sur PC :
+La logique indépendante du matériel (lecture des réglages, rédaction des SMS,
+messages envoyés à nRF Cloud) se teste sur PC :
 
 ```bash
 firmware/tests/run.sh ~/ncs/v3.4.2
@@ -198,6 +250,7 @@ firmware/tests/run.sh ~/ncs/v3.4.2
 | `src/alert.c` | Déroulement d'une alerte : localisation, nRF Cloud, SMS. |
 | `src/position.c` | Relevés Wi-Fi et antennes, en arrière-plan et pendant l'alerte ; conversion en position. |
 | `src/alert_json.c` | Message d'alerte envoyé à nRF Cloud. |
+| `src/report.c`, `src/report_json.c` | Rapport de mesures envoyé après chaque alerte (essais de terrain). |
 | `src/net.c` | Réseau mobile et session nRF Cloud. |
 | `src/link.c` | Dialogue avec l'application (lignes JSON sur UART0). |
 | `src/config.c`, `src/config_json.c` | Réglages : stockage en flash et JSON. |

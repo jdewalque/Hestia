@@ -1,6 +1,6 @@
 /*
  * Tests sur PC de la logique indépendante du matériel : lecture des réglages
- * reçus de l'application et rédaction des SMS. Voir run.sh.
+ * reçus de l'application, rédaction des SMS et des messages nRF Cloud. Voir run.sh.
  */
 #include <assert.h>
 #include <stdint.h>
@@ -9,6 +9,7 @@
 
 #include "alert_json.h"
 #include "config.h"
+#include "report_json.h"
 #include "text.h"
 
 static void check_str(const char *what, const char *got, const char *expected)
@@ -260,9 +261,115 @@ static void test_cloud_message(void)
 	cJSON_Delete(msg);
 }
 
+static struct radio_report full_report(void)
+{
+	struct radio_report r = {
+		.seq = 3,
+		.start_uptime_ms = 3600000,
+		.battery = 82,
+		.connected_at_start = true,
+		.network_ms = 0,
+		.lte_mode = "LTE-M",
+		.radio = {.eval_result = 0, .rrc_connected = false,
+			  .rsrp_valid = true, .rsrq_valid = true, .snr_valid = true,
+			  .rsrp_dbm = -97, .rsrq_db = -12.5f, .snr_db = 6, .ce_level = 0,
+			  .energy = 7, .tx_power_dbm = 10, .tx_rep = 1, .rx_rep = 1,
+			  .dl_pathloss_db = 110, .band = 20, .earfcn = 6300, .pci = 123,
+			  .cell_id = 0x0A1B2C3, .mcc = 222, .mnc = 10, .mnc_digits = 2},
+		.position_ms = 8200,
+		.position_source = "wifi",
+		.wifi_aps = 7,
+		.cells = 3,
+		.accuracy_m = 21,
+		.cloud_tried = true,
+		.cloud_ms = 900,
+		.cloud_at_ms = 9100,
+		.sms_contacts = 2,
+		.sms_sent = 0,
+		.sms_ms = 31000,
+		.total_ms = 40500,
+	};
+	return r;
+}
+
+static void test_report(void)
+{
+	struct radio_report r = full_report();
+	cJSON *msg;
+	char *text;
+
+	/* Appui une heure après l'allumage, rapport envoyé 50 s plus tard. */
+	check_cloud("rapport complet", report_json_build(&r, 1700000050000, 3650000),
+		    "{\"appId\":\"HESTIA_RADIO\",\"messageType\":\"DATA\",\"ts\":1700000050000,"
+		    "\"data\":{\"seq\":3,\"type\":\"real\",\"result\":\"ok\","
+		    "\"alert_ts\":1700000000000,\"uptime_s\":3600,\"battery\":82,\"total_ms\":40500,"
+		    "\"net\":{\"at_press\":true,\"wait_ms\":0,\"mode\":\"LTE-M\",\"plmn\":\"22210\","
+		    "\"band\":20,\"earfcn\":6300,\"cell_id\":\"00A1B2C3\",\"pci\":123,\"rrc\":\"idle\"},"
+		    "\"radio\":{\"rsrp\":-97,\"rsrq\":-12.5,\"snr\":6,\"ce_level\":0,\"energy\":7,"
+		    "\"tx_power\":10,\"tx_rep\":1,\"rx_rep\":1,\"pathloss\":110},"
+		    "\"position\":{\"ms\":8200,\"source\":\"wifi\",\"wifi_aps\":7,\"cells\":3,"
+		    "\"accuracy\":21},"
+		    "\"cloud\":{\"ok\":true,\"ms\":900,\"at_ms\":9100},"
+		    "\"sms\":{\"contacts\":2,\"sent\":0,\"ms\":31000}}}");
+
+	/* Pas de réseau après 2 min, heure inconnue : seules les étapes faites
+	 * apparaissent, et la raison de l'échec de la mesure.
+	 */
+	r = (struct radio_report){
+		.seq = 4, .test = true, .start_uptime_ms = 120500, .error = "no_network",
+		.battery = -1, .network_ms = REPORT_NO_TIME, .radio = {.eval_result = 1},
+		.position_ms = REPORT_NO_TIME, .cloud_ms = REPORT_NO_TIME,
+		.cloud_at_ms = REPORT_NO_TIME, .sms_ms = REPORT_NO_TIME, .total_ms = 120000,
+	};
+	check_cloud("rapport sans réseau", report_json_build(&r, 0, 240500),
+		    "{\"appId\":\"HESTIA_RADIO\",\"messageType\":\"DATA\","
+		    "\"data\":{\"seq\":4,\"type\":\"test\",\"result\":\"no_network\","
+		    "\"uptime_s\":120,\"total_ms\":120000,\"net\":{\"at_press\":false},"
+		    "\"radio\":{\"error\":1}}}");
+
+	/* Envoi à nRF Cloud raté, position par les antennes, signal partiel. */
+	r = full_report();
+	r.cloud_err = -116;
+	r.position_source = "antennes";
+	r.position_age_s = 0;
+	r.radio.snr_valid = false;
+	r.radio.ce_level = -1;
+	msg = report_json_build(&r, 1700000050000, 3650000);
+	text = cJSON_PrintUnformatted(msg);
+	assert(strstr(text, "\"cloud\":{\"ok\":false,\"err\":-116,\"ms\":900}") != NULL);
+	assert(strstr(text, "\"source\":\"antennes\"") != NULL);
+	assert(strstr(text, "\"snr\"") == NULL && strstr(text, "\"ce_level\"") == NULL);
+	cJSON_free(text);
+	cJSON_Delete(msg);
+
+	/* Le plus gros rapport possible tient dans un paquet CoAP de 1024 octets. */
+	r = full_report();
+	r.seq = UINT32_MAX;
+	r.start_uptime_ms = INT64_C(4000000000000);
+	r.error = "send_failed";
+	r.cloud_err = -2147483647;
+	r.position_source = "wifi_memoire";
+	r.position_age_s = UINT32_MAX;
+	r.lte_mode = "NB-IoT";
+	r.radio.mcc = 999;
+	r.radio.mnc = 999;
+	r.radio.mnc_digits = 3;
+	r.radio.cell_id = UINT32_MAX;
+	r.radio.rsrq_db = -34.5f;
+	r.radio.earfcn = 262143;
+	r.network_ms = r.position_ms = r.cloud_ms = r.cloud_at_ms = r.sms_ms = r.total_ms =
+		INT32_MAX;
+	msg = report_json_build(&r, 1999999999999, INT64_C(4000000000000));
+	text = cJSON_PrintUnformatted(msg);
+	assert(strlen(text) < 1024);
+	cJSON_free(text);
+	cJSON_Delete(msg);
+}
+
 int main(void)
 {
 	test_cloud_message();
+	test_report();
 	test_config_roundtrip();
 	test_config_rejects();
 	test_config_key();

@@ -17,6 +17,7 @@
 #include "link.h"
 #include "net.h"
 #include "position.h"
+#include "report.h"
 #include "text.h"
 #include "ui.h"
 
@@ -134,6 +135,7 @@ static const char *run_alert(struct alert_request *request)
 	const struct text_position *position;
 	bool cloud_ok;
 	int sent;
+	int err;
 
 	config_get(&cfg);
 	if (cfg.contact_count == 0) {
@@ -142,23 +144,35 @@ static const char *run_alert(struct alert_request *request)
 	}
 	if (!net_wait_connected(NETWORK_WAIT)) {
 		LOG_WRN("Alerte impossible : pas de réseau mobile");
+		report_network(false);
+		/* Dit pourquoi : aucune cellule, cellules interdites, refus… */
+		report_measure_radio();
 		return "no_network";
 	}
+	report_network(true);
 
 	position = position_get(&position_buf) ? &position_buf : NULL;
+	report_position(position);
 
 	/* nRF Cloud d'abord : c'est rapide. Dès qu'il a reçu l'alerte, elle est
 	 * considérée comme partie, sans attendre les SMS, qui peuvent mettre
 	 * longtemps à échouer.
 	 */
-	cloud_ok = send_to_cloud(request->test ? ALERT_KIND_TEST : ALERT_KIND_REAL, position) == 0;
+	err = send_to_cloud(request->test ? ALERT_KIND_TEST : ALERT_KIND_REAL, position);
+	report_cloud(err);
+	cloud_ok = err == 0;
 	if (cloud_ok) {
 		reply_once(request, NULL);
 		ui_set(UI_SUCCESS);
 	}
 
+	/* Après l'envoi, pour ne pas retarder l'alerte. */
+	report_measure_radio();
+
 	text_alert_sms(sms_utf8, sizeof(sms_utf8), &cfg, position, request->test);
+	report_sms_start(cfg.contact_count);
 	sent = send_sms_to_all();
+	report_sms_done(sent);
 	if (!cloud_ok && sent == 0) {
 		return "send_failed";
 	}
@@ -173,9 +187,16 @@ static void alert_thread(void *p1, void *p2, void *p3)
 	while (true) {
 		const char *error;
 
-		k_msgq_get(&requests, &request, K_FOREVER);
+		/* Entre deux alertes, réessaie d'envoyer les rapports de mesures
+		 * restés en attente du réseau.
+		 */
+		if (k_msgq_get(&requests, &request, report_retry_timeout()) != 0) {
+			report_flush();
+			continue;
+		}
 		LOG_INF("Alerte %s", request.test ? "de test" : "RÉELLE");
 		ui_set(UI_ALERTING);
+		report_begin(request.test);
 
 		error = run_alert(&request);
 		position_resume();
@@ -183,6 +204,10 @@ static void alert_thread(void *p1, void *p2, void *p3)
 		ui_set(error == NULL ? UI_SUCCESS : UI_FAILURE);
 		reply_once(&request, error);
 		atomic_clear(&busy);
+
+		/* Le rapport part après l'alerte, qu'elle ait réussi ou non. */
+		report_end(error);
+		report_flush();
 	}
 }
 
